@@ -35,7 +35,7 @@ fn ago(saved_at: u64) -> String {
 }
 
 fn describe(ui: &mut egui::Ui, info: &SlotInfo) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new(&info.name).font(bold(15.0)).color(TEXT));
         ui.label(
             RichText::new(format!("· {}", info.company))
@@ -107,7 +107,7 @@ pub fn show(ctx: &egui::Context, c: &mut Ctx) {
                 ui.add_space(2.0);
                 let confirm = |ui: &mut egui::Ui, msg: &str, yes: &str, p: Pending, action: &mut Option<Pending>, cancel: &mut bool| {
                     ui.label(RichText::new(msg).size(13.0).color(ORANGE));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button(RichText::new(yes).color(ORANGE)).clicked() {
                             *action = Some(p);
                         }
@@ -133,7 +133,7 @@ pub fn show(ctx: &egui::Context, c: &mut Ctx) {
                         confirm(ui, "Supprimer définitivement cette sauvegarde ?", "Oui, supprimer", p, &mut action, &mut cancel)
                     }
                     _ => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if in_game && ui.button(RichText::new("Sauvegarder ici").strong()).clicked() {
                                 if slot.is_some() {
                                     c.ui.slot_pending = Some(Pending::Overwrite(i));

@@ -148,13 +148,25 @@ pub fn big_button(ui: &mut egui::Ui, text: &str, enabled: bool, width: f32) -> e
     } else {
         MUTED
     }))
-    .min_size(egui::vec2(width, 38.0))
+    .min_size(egui::vec2(width.min(ui.available_width()), 38.0))
     .fill(if enabled { YELLOW } else { CARD });
     ui.add_enabled(enabled, b)
 }
 
 pub fn ghost_button(ui: &mut egui::Ui, text: &str, width: f32) -> egui::Response {
-    ui.add(egui::Button::new(RichText::new(text).size(14.5)).min_size(egui::vec2(width, 30.0)))
+    ui.add(
+        egui::Button::new(RichText::new(text).size(14.5))
+            .min_size(egui::vec2(width.min(ui.available_width()), 30.0)),
+    )
+}
+
+/// Nombre de colonnes d'une fenêtre : une seule sur écran étroit (téléphone en portrait).
+pub fn col_count(ui: &egui::Ui, n: usize) -> usize {
+    if ui.available_width() < 150.0 * n as f32 + 100.0 {
+        1
+    } else {
+        n
+    }
 }
 
 pub fn section(ui: &mut egui::Ui, text: &str) {
@@ -190,10 +202,16 @@ pub fn modal(
         .show(ctx, |ui| {
             modal_frame(accent).show(ui, |ui| {
                 let cr = ctx.content_rect();
-                ui.set_width(width.min(cr.width() - 60.0).max(260.0));
+                let w = width.min(cr.width() - 60.0).max(260.0);
+                ui.set_width(w);
                 let limit = (cr.height() - 90.0).max(200.0);
                 ui.set_max_height(limit);
-                egui::ScrollArea::vertical().max_height(limit).show(ui, add);
+                // max_width : sans lui, la fenêtre garde la largeur de l'image précédente
+                // et déborde de l'écran d'un téléphone.
+                egui::ScrollArea::vertical()
+                    .max_height(limit)
+                    .max_width(w)
+                    .show(ui, add);
             });
         });
 }

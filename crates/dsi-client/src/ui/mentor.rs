@@ -23,8 +23,14 @@ pub fn widget(ctx: &egui::Context, c: &mut Ctx, central: egui::Rect) {
         1.0
     };
     let mut open = false;
-    let resp = egui::Area::new(egui::Id::new("mentor_widget"))
-        .fixed_pos(egui::pos2(central.min.x + 10.0, central.max.y - 86.0))
+    // Portrait : le portrait seul, pour laisser la place au bouton du mois.
+    // Id distinct par mode : une Area garde sa taille précédente (rotation du téléphone).
+    let compact = super::portrait(ctx);
+    let resp = egui::Area::new(egui::Id::new(("mentor_widget", compact)))
+        .fixed_pos(egui::pos2(
+            central.min.x + 10.0,
+            central.max.y - if compact { 56.0 } else { 86.0 },
+        ))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let stroke = if ready {
@@ -44,11 +50,19 @@ pub fn widget(ctx: &egui::Context, c: &mut Ctx, central: egui::Rect) {
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if mentor_portrait(ui, c.mentors_tex, idx, 60.0)
-                            .on_hover_text("Parler à tes mentors (M)")
-                            .clicked()
+                        if mentor_portrait(
+                            ui,
+                            c.mentors_tex,
+                            idx,
+                            if compact { 40.0 } else { 60.0 },
+                        )
+                        .on_hover_text("Parler à tes mentors (M)")
+                        .clicked()
                         {
                             open = true;
+                        }
+                        if compact {
+                            return;
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
@@ -108,7 +122,7 @@ pub fn panel(ctx: &egui::Context, c: &mut Ctx) {
                 ui.horizontal_top(|ui| {
                     mentor_portrait(ui, c.mentors_tex, i as u32, 72.0);
                     ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&m.name).font(pixel(20.0)).color(accent));
                             if main {
                                 kind_banner(ui, "MENTOR PRINCIPAL", accent);

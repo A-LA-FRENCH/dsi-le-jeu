@@ -83,12 +83,18 @@ fn event(ctx: &egui::Context, c: &mut Ctx, id: &str) {
     let color = kind_color(def.kind);
     let mut chosen = None;
     modal(ctx, "event", 660.0, color, |ui| {
-        ui.horizontal(|ui| {
+        // Écran étroit : la date suit la salle (alignée à droite, elle la recouvrait).
+        let narrow = ui.available_width() < 480.0;
+        ui.horizontal_wrapped(|ui| {
             kind_banner(ui, def.kind.label(), color);
             muted(ui, def.room.label());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if narrow {
                 muted(ui, c.g().cal.label());
-            });
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    muted(ui, c.g().cal.label());
+                });
+            }
         });
         ui.add_space(4.0);
         let title = c.g().tx(&def.title);
@@ -208,7 +214,7 @@ fn renewal(ctx: &egui::Context, c: &mut Ctx, contract: &str) {
         .map(|x| x.monthly_cost)
         .unwrap_or(0.0);
     modal(ctx, "renewal", 640.0, BLUE, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             kind_banner(ui, "CONTRACT RENEWAL", BLUE);
             muted(ui, "Vendor meeting room");
         });
@@ -245,7 +251,7 @@ fn renewal(ctx: &egui::Context, c: &mut Ctx, contract: &str) {
             let resp = (if *ok { card() } else { card().fill(PANEL) })
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(
                             RichText::new(format!("{}", i + 1))
                                 .font(pixel(15.0))
@@ -354,12 +360,19 @@ fn chapter(ctx: &egui::Context, c: &mut Ctx, index: usize) {
         if last { cont = true } else { next = true }
     }
     modal(ctx, "chapter", 660.0, YELLOW, |ui| {
-        ui.horizontal(|ui| {
+        let narrow = ui.available_width() < 480.0;
+        ui.horizontal_wrapped(|ui| {
             muted(
                 ui,
                 format!("{} · {}", c.g().cal.label(), c.g().profile.company),
             );
-            if pages > 1 {
+            if pages > 1 && narrow {
+                ui.label(
+                    RichText::new(format!("{}/{pages}", page + 1))
+                        .font(bold(13.0))
+                        .color(MUTED),
+                );
+            } else if pages > 1 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
                         RichText::new(format!("{}/{pages}", page + 1))
@@ -392,7 +405,7 @@ fn chapter(ctx: &egui::Context, c: &mut Ctx, index: usize) {
             ui.add_space(4.0);
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if last {
                 if big_button(ui, "C'est parti", true, 220.0)
                     .on_hover_text("Entrée")
@@ -617,7 +630,7 @@ fn card_frame_text(ui: &mut egui::Ui, text: &str, url: &str) {
 }
 
 fn end_buttons(ui: &mut egui::Ui, c: &mut Ctx) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if big_button(ui, "Rejouer", true, 180.0).clicked() {
             c.session.game = None;
             c.ui.screen = Screen::Create;

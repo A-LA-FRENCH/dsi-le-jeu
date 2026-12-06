@@ -19,7 +19,7 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
         .map(|d| d.label.clone())
         .unwrap_or_default();
     modal(ctx, "negotiation", 860.0, BLUE, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             kind_banner(ui, "VENDOR MEETING", BLUE);
             muted(
                 ui,
@@ -30,13 +30,15 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
                 },
             );
         });
-        ui.label(
+        let narrow = ui.available_width() < 500.0;
+        wrap(
+            ui,
             RichText::new(format!("{} — {}", n.vendor, label))
-                .font(pixel(24.0))
+                .font(pixel(if narrow { 18.0 } else { 24.0 }))
                 .color(TEXT),
         );
         ui.add_space(4.0);
-        ui.columns(2, |cols| {
+        ui.columns(col_count(ui, 2), |cols| {
             // Colonne gauche : la conversation.
             let ui = &mut cols[0];
             ui.horizontal(|ui| {
@@ -53,33 +55,44 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
                     );
                 });
             });
-            egui::ScrollArea::vertical()
-                .max_height(250.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for l in &n.log {
-                        let (col, prefix) = match l.who {
-                            Who::You => (YELLOW, "Vous : "),
-                            Who::Vendor => (LIGHT, "Commercial : "),
-                            Who::Hazard => (PURPLE, "⚡ "),
-                        };
-                        let delta = if l.delta.abs() >= 0.5 {
-                            format!("  [{:+.0} levier]", l.delta)
-                        } else {
-                            String::new()
-                        };
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!("{prefix}{}{delta}", l.text))
-                                    .size(13.5)
-                                    .color(col),
-                            )
-                            .wrap(),
-                        );
-                    }
+            let log = |ui: &mut egui::Ui, lines: &[dsi_core::negotiation::NegLine]| {
+                for l in lines {
+                    let (col, prefix) = match l.who {
+                        Who::You => (YELLOW, "Vous : "),
+                        Who::Vendor => (LIGHT, "Commercial : "),
+                        Who::Hazard => (PURPLE, "⚡ "),
+                    };
+                    let delta = if l.delta.abs() >= 0.5 {
+                        format!("  [{:+.0} levier]", l.delta)
+                    } else {
+                        String::new()
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{prefix}{}{delta}", l.text))
+                                .size(13.5)
+                                .color(col),
+                        )
+                        .wrap(),
+                    );
+                }
+            };
+            if narrow {
+                // Pas de défilement imbriqué sur téléphone (le texte y était coupé) :
+                // les dernières répliques seulement.
+                ui.scope(|ui| {
+                    // Marge pour la barre de défilement de la fenêtre, qui recouvrait la fin des lignes.
+                    ui.set_max_width(ui.available_width() - 16.0);
+                    log(ui, &n.log[n.log.len().saturating_sub(4)..]);
                 });
+            } else {
+                egui::ScrollArea::vertical()
+                    .max_height(250.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| log(ui, &n.log));
+            }
             // Colonne droite : rapport de force et cartes.
-            let ui = &mut cols[1];
+            let ui = &mut cols[1 % cols.len()];
             section(ui, "RAPPORT DE FORCE");
             let lev = n.leverage;
             ui.horizontal(|ui| {
@@ -93,7 +106,7 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
                     } else {
                         RED
                     },
-                    220.0,
+                    220.0_f32.min(ui.available_width() - 40.0),
                     14.0,
                 );
                 ui.label(RichText::new(format!("{lev:.0}")).font(bold(16.0)));
@@ -147,7 +160,14 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
                 });
         });
         section(ui, "VOS CARTES");
-        for row in n.hand.chunks(4) {
+        // Autant de cartes par ligne que la largeur le permet (une seule sur téléphone).
+        let per_row = (((ui.available_width() + 8.0) / 198.0) as usize).clamp(1, 4);
+        let card_w = if per_row == 1 {
+            ui.available_width() - 14.0
+        } else {
+            178.0
+        };
+        for row in n.hand.chunks(per_row) {
             ui.horizontal(|ui| {
                 for id in row {
                     let Some(card_def) = c.content.card(id) else {
@@ -168,8 +188,12 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
                             .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
                                 ui.vertical(|ui| {
-                                    ui.set_width(178.0);
-                                    ui.set_height(70.0);
+                                    ui.set_width(card_w);
+                                    if per_row == 1 {
+                                        ui.set_min_height(70.0)
+                                    } else {
+                                        ui.set_height(70.0)
+                                    }
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     let title = if used {
                                         format!("✔ {}", card_def.label)
@@ -210,7 +234,7 @@ pub fn negotiation(ctx: &egui::Context, c: &mut Ctx, n: &Negotiation) {
             });
         }
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if big_button(ui, "Conclure l'accord", true, 220.0).clicked() {
                 conclude = true;
             }
@@ -261,7 +285,7 @@ pub fn interview(ctx: &egui::Context, c: &mut Ctx, iv: &Interview) {
         })
     };
     modal(ctx, "interview", 700.0, PURPLE, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             kind_banner(ui, "RECRUTEMENT", PURPLE);
             muted(ui, "Ressources humaines");
         });
@@ -295,7 +319,7 @@ pub fn interview(ctx: &egui::Context, c: &mut Ctx, iv: &Interview) {
                 } else {
                     RED
                 },
-                200.0,
+                200.0_f32.min(ui.available_width() - 40.0),
                 12.0,
             );
             ui.label(RichText::new(format!("{:.0}", iv.interest)).font(bold(14.0)));
@@ -402,12 +426,17 @@ pub fn war_room(ctx: &egui::Context, c: &mut Ctx, w: &WarRoom) {
         .unwrap_or_default();
     let finished = security::done(w);
     modal(ctx, "warroom", 820.0, RED, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             kind_banner(ui, "WAR ROOM", RED);
             muted(ui, "Salle de crise — tout le monde parle en même temps");
         });
-        ui.label(RichText::new(&title).font(pixel(24.0)).color(RED));
-        ui.columns(2, |cols| {
+        let big = if ui.available_width() < 500.0 {
+            18.0
+        } else {
+            24.0
+        };
+        wrap(ui, RichText::new(&title).font(pixel(big)).color(RED));
+        ui.columns(col_count(ui, 2), |cols| {
             let ui = &mut cols[0];
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Propagation").size(13.0).color(MUTED));
@@ -421,7 +450,7 @@ pub fn war_room(ctx: &egui::Context, c: &mut Ctx, w: &WarRoom) {
                     } else {
                         YELLOW
                     },
-                    200.0,
+                    200.0_f32.min(ui.available_width() - 40.0),
                     14.0,
                 );
                 ui.label(
@@ -450,7 +479,7 @@ pub fn war_room(ctx: &egui::Context, c: &mut Ctx, w: &WarRoom) {
                         .color(if ok { GREEN } else { MUTED }),
                 );
             }
-            let ui = &mut cols[1];
+            let ui = &mut cols[1 % cols.len()];
             egui::ScrollArea::vertical()
                 .max_height(250.0)
                 .stick_to_bottom(true)

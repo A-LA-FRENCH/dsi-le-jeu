@@ -8,6 +8,7 @@ use dsi_core::state::{Inbox, Metric, Room};
 use dsi_core::{Command, skills};
 
 pub fn show(ui: &mut egui::Ui, c: &mut Ctx) {
+    let portrait = super::portrait(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         let pending = c.g().inbox.len();
         let tabs = [
@@ -26,7 +27,7 @@ pub fn show(ui: &mut egui::Ui, c: &mut Ctx) {
             (Tab::Team, "👥 Équipe".into(), "E"),
         ];
         for (tab, label, key) in tabs {
-            let sel = c.ui.tab == tab;
+            let sel = c.ui.tab == tab && (c.ui.sheet_open || !portrait);
             let b = ui.add(egui::Button::selectable(
                 sel,
                 RichText::new(label).size(13.5),
@@ -38,11 +39,19 @@ pub fn show(ui: &mut egui::Ui, c: &mut Ctx) {
                 mark(&mut c.ui.marks, "tab_contracts", b.rect);
             }
             if b.on_hover_text(format!("Raccourci : {key}")).clicked() {
+                // Portrait : toucher l'onglet ouvert replie le panneau.
+                c.ui.sheet_open = !sel;
                 c.ui.tab = tab;
                 c.click();
             }
         }
+        if portrait && c.ui.sheet_open && ui.button(RichText::new("▼").size(13.5)).clicked() {
+            c.ui.sheet_open = false;
+        }
     });
+    if portrait && !c.ui.sheet_open {
+        return;
+    }
     ui.separator();
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -82,7 +91,7 @@ fn inbox(ui: &mut egui::Ui, c: &mut Ctx) {
         let resp = card()
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     kind_banner(ui, kind, color);
                     muted(ui, room.label());
                 });
@@ -389,6 +398,27 @@ fn tech(ui: &mut egui::Ui, c: &mut Ctx) {
         techs.sort_by_key(|t| t.tier);
         ui.add_space(4.0);
         ui.label(RichText::new(label).font(pixel(14.0)).color(YELLOW));
+        // Portrait : liste lisible au doigt, description affichée (pas de survol au tactile).
+        if super::portrait(ui.ctx()) {
+            for t in techs {
+                let owned = c.g().has_tech(&t.id);
+                let via = t
+                    .via
+                    .as_ref()
+                    .and_then(|p| c.content.project(p))
+                    .map(|p| format!(" · via le projet {}", p.name))
+                    .unwrap_or_default();
+                wrap(
+                    ui,
+                    RichText::new(format!("{} {}", if owned { "■" } else { "□" }, t.name))
+                        .font(bold(14.0))
+                        .color(if owned { GREEN } else { LIGHT }),
+                );
+                muted(ui, format!("{}{via}", t.desc));
+                ui.add_space(4.0);
+            }
+            continue;
+        }
         ui.horizontal_wrapped(|ui| {
             for t in techs {
                 let owned = c.g().has_tech(&t.id);
@@ -509,7 +539,7 @@ fn team(ui: &mut egui::Ui, c: &mut Ctx) {
                     if t.recent > 0 {
                         ui.label(RichText::new(format!("Déjà {} départ(s) contraint(s) cette année : l'équipe le vivra mal.", t.recent)).size(12.0).color(RED));
                     }
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         let can = !busy && agenda > 0;
                         let b = ui.add_enabled(can, egui::Button::new(RichText::new("Confirmer le licenciement").color(ORANGE)));
                         let b = if agenda == 0 { b.on_disabled_hover_text("Plus de créneau d'agenda ce mois-ci.") } else { b.on_disabled_hover_text("Terminez d'abord le sujet en cours.") };

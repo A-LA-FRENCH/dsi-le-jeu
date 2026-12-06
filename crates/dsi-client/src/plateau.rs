@@ -605,6 +605,7 @@ fn hover(
     view: Res<WorldView>,
     vp: Res<WorldViewport>,
     window: Single<&Window, With<PrimaryWindow>>,
+    touches: Res<Touches>,
     q: Query<(&Person, &Transform)>,
     mut out: ResMut<PlateauHover>,
 ) {
@@ -612,7 +613,10 @@ fn hover(
     if !view.plateau || vp.pointer_over_ui {
         return;
     }
-    let Some(c) = window.cursor_position() else {
+    let Some(c) = window
+        .cursor_position()
+        .or_else(|| touches.first_pressed_position())
+    else {
         return;
     };
     let mut best: Option<(f32, String, Vec2)> = None;
@@ -623,5 +627,5 @@ fn hover(
             best = Some((d, p.label.clone(), s));
         }
     }
-    out.0 = best.map(|b| (b.1, b.2));
+    out.0 = best.map(|b| (b.1, b.2 / vp.ui_zoom));
 }
