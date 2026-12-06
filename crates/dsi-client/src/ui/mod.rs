@@ -53,6 +53,10 @@ pub struct UiState {
     pub screen: Screen,
     pub tab: Tab,
     pub room_panel: Option<Room>,
+    /// Portrait : panneau des onglets déplié (sinon seule la barre d'onglets reste).
+    pub sheet_open: bool,
+    /// Hauteur choisie au doigt pour le panneau déplié (points egui).
+    pub sheet_h: Option<f32>,
     pub show_settings: bool,
     pub show_credits: bool,
     pub show_help: bool,
@@ -106,6 +110,8 @@ impl Default for UiState {
             screen: Screen::Title,
             tab: Tab::Inbox,
             room_panel: None,
+            sheet_open: false,
+            sheet_h: None,
             show_settings: false,
             show_credits: false,
             show_help: false,
@@ -297,11 +303,23 @@ impl Plugin for UiPlugin {
     }
 }
 
+const FIT_W: f32 = 1024.0;
+const FIT_H: f32 = 480.0;
+/// Largeur minimale de l'interface en portrait (téléphone tenu droit).
+const FIT_W_PORTRAIT: f32 = 360.0;
+
+/// Écran plus haut que large : l'interface s'empile verticalement.
+pub fn portrait(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    r.height() > r.width()
+}
+
 fn setup_style(
     mut contexts: EguiContexts,
     mut ui: ResMut<UiState>,
     settings: Res<Settings>,
     session: Res<Session>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if !ui.initialised {
@@ -319,7 +337,15 @@ fn setup_style(
         style::apply_visuals(ctx, settings.high_contrast);
         ui.applied_contrast = settings.high_contrast;
     }
-    let z = settings.ui_scale.clamp(0.8, 1.5);
+    // L'interface est pensée pour au moins FIT_W × FIT_H points : en dessous (téléphone,
+    // petite tablette), on la réduit pour qu'elle tienne dans l'écran.
+    let fit = if window.height() > window.width() {
+        window.width() / FIT_W_PORTRAIT
+    } else {
+        (window.width() / FIT_W).min(window.height() / FIT_H)
+    }
+    .min(1.0);
+    let z = (settings.ui_scale.clamp(0.8, 1.5) * fit).max(0.4);
     if (ctx.zoom_factor() - z).abs() > 0.001 {
         ctx.set_zoom_factor(z);
     }
@@ -419,14 +445,65 @@ fn ui_root(mut contexts: EguiContexts, mut r: UiRes) -> Result {
         Screen::Playing => {
             hud::top_bar(&mut root, &mut c);
             hud::bottom_bar(&mut root, &mut c);
-            let narrow = ctx.content_rect().width() < 1150.0;
-            egui::Panel::right("right_panel")
-                .resizable(true)
-                .default_size(if narrow { 320.0 } else { 360.0 })
-                .min_size(280.0)
-                .max_size(560.0)
+            let screen = ctx.content_rect();
+            let portrait = portrait(&ctx);
+            let open = portrait && c.ui.sheet_open;
+            let pointer_down = ctx.input(|i| i.pointer.any_down());
+            let side = if portrait && !open {
+                // Replié : seule la barre d'onglets reste, le siège prend la place.
+                egui::Panel::bottom("tabs_bar").resizable(false)
+            } else if portrait {
+                // Ouvert : toute la place, moins la bande du mois (60) et un aperçu du siège.
+                let room = (root.available_rect_before_wrap().height() - 180.0).max(220.0);
+                // egui n'enregistre la taille glissée qu'au relâchement, avec la position du
+                // pointeur : un doigt levé n'en a plus et le panneau reprenait son ancienne
+                // taille. On réimpose donc celle qu'on a relevée pendant le glissé.
+                if let Some(h) = c.ui.sheet_h
+                    && !pointer_down
+                {
+                    ctx.data_mut(|d| {
+                        d.insert_persisted(
+                            egui::Id::new("tabs_panel"),
+                            egui::containers::panel::PanelState {
+                                outer_rect: egui::Rect::from_min_size(
+                                    egui::Pos2::ZERO,
+                                    egui::vec2(1.0, h),
+                                ),
+                            },
+                        )
+                    });
+                }
+                egui::Panel::bottom("tabs_panel")
+                    .default_size(room)
+                    .min_size(220.0)
+                    .max_size(room)
+                    .resizable(true)
+            } else {
+                let narrow = screen.width() < 1150.0;
+                egui::Panel::right("right_panel")
+                    .default_size(if narrow { 320.0 } else { 360.0 })
+                    .min_size(280.0)
+                    .max_size(560.0)
+                    .resizable(true)
+            };
+            let tabs_rect = side
                 .frame(style::panel_frame())
-                .show(&mut root, |ui| panel::show(ui, &mut c));
+                .show(&mut root, |ui| panel::show(ui, &mut c))
+                .response
+                .rect;
+            if open && c.ui.sheet_open && pointer_down {
+                c.ui.sheet_h = Some(tabs_rect.height());
+            }
+            // Portrait : le mentor et le bouton du mois ont leur bande sous le siège,
+            // sinon ils le recouvriraient presque entièrement.
+            let actions = portrait.then(|| {
+                egui::Panel::bottom("actions")
+                    .exact_size(60.0)
+                    .frame(egui::Frame::new().fill(NEAR_BLACK))
+                    .show(&mut root, |_| {})
+                    .response
+                    .rect
+            });
             let central = root.available_rect_before_wrap();
             // Clic sur une salle du siège.
             if let Some(room) = pick.clicked.take()
@@ -438,11 +515,14 @@ fn ui_root(mut contexts: EguiContexts, mut r: UiRes) -> Result {
                     .inbox
                     .iter()
                     .position(|i| dsi_core::game::inbox_room(c.content, i) == room);
-                match idx {
-                    Some(i) => {
-                        c.run(Command::Open(i));
+                // Toucher le siège hors de la fenêtre d'une salle la referme.
+                if c.ui.room_panel.take().is_none() {
+                    match idx {
+                        Some(i) => {
+                            c.run(Command::Open(i));
+                        }
+                        None => c.ui.room_panel = Some(room),
                     }
-                    None => c.ui.room_panel = Some(room),
                 }
             }
             hud::world_overlay(
@@ -454,8 +534,8 @@ fn ui_root(mut contexts: EguiContexts, mut r: UiRes) -> Result {
                 person.0.as_ref(),
                 stats,
             );
-            mentor::widget(&ctx, &mut c, central);
-            hud::next_button(&ctx, &mut c, central);
+            mentor::widget(&ctx, &mut c, actions.unwrap_or(central));
+            hud::next_button(&ctx, &mut c, actions.unwrap_or(central));
             scenes::show(&ctx, &mut c);
             if c.ui.show_ambition {
                 ambition::picker(&ctx, &mut c);
@@ -494,15 +574,18 @@ fn ui_root(mut contexts: EguiContexts, mut r: UiRes) -> Result {
         c.ui.toast(e, false);
     }
 
-    vp.min = Vec2::new(central.min.x, central.min.y);
-    vp.max = Vec2::new(central.max.x, central.max.y);
+    // egui travaille en points, Bevy en pixels logiques de la fenêtre.
+    vp.ui_zoom = ctx.zoom_factor();
+    vp.min = Vec2::new(central.min.x, central.min.y) * vp.ui_zoom;
+    vp.max = Vec2::new(central.max.x, central.max.y) * vp.ui_zoom;
     let pointer = ctx.pointer_hover_pos();
     let modal_open = c
         .session
         .game
         .as_ref()
         .is_some_and(|g| g.active.is_some() || g.finished())
-        || c.ui.room_panel.is_some()
+        // Salle ouverte : un toucher hors de sa fenêtre atteint le siège et la referme.
+        || (c.ui.room_panel.is_some() && ctx.egui_wants_pointer_input())
         || c.ui.show_mentors
         || c.ui.show_settings;
     vp.pointer_over_ui = modal_open

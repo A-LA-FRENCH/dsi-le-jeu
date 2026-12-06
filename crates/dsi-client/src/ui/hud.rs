@@ -120,7 +120,13 @@ fn metric_help(m: Metric) -> &'static str {
 
 /// Nombre de colonnes de jauges selon la largeur disponible.
 fn metric_cols(width: f32) -> usize {
-    if width >= 9.0 * 66.0 { 9 } else { 6 }
+    if width >= 9.0 * 66.0 {
+        9
+    } else if width >= 6.0 * 70.0 {
+        6
+    } else {
+        5
+    }
 }
 
 /// Hauteur de la barre du haut pour une largeur d'écran donnée.
@@ -133,98 +139,197 @@ pub fn top_bar_height(screen_w: f32) -> f32 {
 }
 
 pub fn top_bar(root: &mut egui::Ui, c: &mut Ctx) {
-    let h = top_bar_height(root.ctx().content_rect().width());
-    egui::Panel::top("hud").exact_size(h).frame(egui::Frame::new().fill(NEAR_BLACK).inner_margin(egui::Margin::symmetric(12, 5))).show(root, |ui| {
-        ui.horizontal_centered(|ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("DSI — LE JEU").font(pixel(16.0)).color(YELLOW));
-                let g = c.g();
-                ui.label(RichText::new(g.cal.label()).font(bold(13.0)).color(TEXT)).on_hover_text(chapter_title(c));
-                if g.extension > 0 {
-                    ui.label(RichText::new("SAISON 2").font(pixel(10.0)).color(ORANGE))
-                        .on_hover_text(format!("Partie prolongée jusqu'à la fin de l'année {}.", dsi_core::score::final_year(c.content, g)));
-                }
+    let frame = egui::Frame::new()
+        .fill(NEAR_BLACK)
+        .inner_margin(egui::Margin::symmetric(12, 5));
+    if super::portrait(root.ctx()) {
+        // Portrait : titre et boutons sur une ligne, jauges sur toute la largeur dessous.
+        egui::Panel::top("hud")
+            .resizable(false)
+            .frame(frame)
+            .show(root, |ui| {
+                ui.horizontal(|ui| {
+                    hud_title(ui, c);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        hud_buttons(ui, c)
+                    });
+                });
+                let width = ui.available_width();
+                hud_gauges(ui, c, width);
             });
-            ui.add_space(8.0);
-            let width = ui.available_width() - 210.0;
-            let cols = metric_cols(width);
-            let cell_w = (width / cols as f32 - 8.0).clamp(54.0, 112.0);
-            let pulse = (ui.input(|i| i.time) * 4.0).sin() > 0.0;
-            let gr = ui
-                .vertical(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 3.0);
-                    for row in HUD_ORDER.chunks(cols) {
-                        ui.horizontal(|ui| {
-                            for &m in row {
-                                let v = c.g().m(m);
-                                let col = metric_color(m, v);
-                                let good = if m.inverted() { 100.0 - v } else { v };
-                                let fatal = lethal(m);
-                                let danger = fatal.is_some() && good < 20.0;
-                                let label_col = if danger && pulse { RED } else if fatal.is_some() { LIGHT } else { MUTED };
-                                ui.vertical(|ui| {
-                                    ui.set_width(cell_w);
-                                    ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 3.0;
-                                        ui.label(RichText::new(hud_label(m)).font(bold(10.5)).color(label_col));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(RichText::new(format!("{v:.0}")).font(bold(12.5)).color(col));
-                                        });
-                                    });
-                                    let tip = match fatal {
-                                        Some(f) => format!("{} : {v:.1}\n{}\n{f}", m.label(), metric_help(m)),
-                                        None => format!("{} : {v:.1}\n{}", m.label(), metric_help(m)),
-                                    };
-                                    gauge(ui, v / 100.0, col, cell_w, 6.0).on_hover_text(tip);
-                                });
-                            }
-                        });
-                    }
-                })
-                .response
-                .rect;
-            mark(&mut c.ui.marks, "gauges", gr);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(RichText::new("⚙").size(15.0)).on_hover_text("Réglages (Échap)").clicked() {
-                    c.ui.show_settings = true;
-                }
-                if ui.button(RichText::new("?").size(15.0)).on_hover_text("Aide").clicked() {
-                    c.ui.show_help = true;
-                }
-                if ui.button(RichText::new("Sauver").size(13.5)).on_hover_text("Sauvegarder / charger une partie (S) — 3 emplacements").clicked() {
-                    super::saves::open(c);
-                }
-                ui.add_space(4.0);
-                let g = c.g();
-                let mut slots = String::new();
-                for i in 0..g.agenda_max {
-                    slots.push(if i < g.agenda { '●' } else { '○' });
-                }
-                let ar = ui
-                    .vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new("AGENDA").font(bold(10.5)).color(MUTED));
-                        ui.label(RichText::new(slots).size(15.0).color(if g.agenda > 0 { YELLOW } else { MUTED }))
-                            .on_hover_text("Créneaux d'agenda de ce mois : votre temps. Chaque action dans une salle en consomme un.");
-                    })
-                    .response
-                    .rect;
-                mark(&mut c.ui.marks, "agenda", ar);
+        return;
+    }
+    let h = top_bar_height(root.ctx().content_rect().width());
+    egui::Panel::top("hud")
+        .exact_size(h)
+        .frame(frame)
+        .show(root, |ui| {
+            ui.horizontal_centered(|ui| {
+                hud_title(ui, c);
+                ui.add_space(8.0);
+                let width = ui.available_width() - 210.0;
+                hud_gauges(ui, c, width);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    hud_buttons(ui, c)
+                });
             });
         });
+}
+
+fn hud_title(ui: &mut egui::Ui, c: &mut Ctx) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(
+            RichText::new("DSI — LE JEU")
+                .font(pixel(16.0))
+                .color(YELLOW),
+        );
+        let g = c.g();
+        ui.label(RichText::new(g.cal.label()).font(bold(13.0)).color(TEXT))
+            .on_hover_text(chapter_title(c));
+        if g.extension > 0 {
+            ui.label(RichText::new("SAISON 2").font(pixel(10.0)).color(ORANGE))
+                .on_hover_text(format!(
+                    "Partie prolongée jusqu'à la fin de l'année {}.",
+                    dsi_core::score::final_year(c.content, g)
+                ));
+        }
     });
 }
 
+fn hud_gauges(ui: &mut egui::Ui, c: &mut Ctx, width: f32) {
+    // Téléphone en portrait : seulement les jauges qui font perdre, en grand ;
+    // les autres restent dans l'onglet Indicateurs.
+    let big = super::portrait(ui.ctx());
+    let shown: Vec<Metric> = HUD_ORDER
+        .into_iter()
+        .filter(|&m| !big || lethal(m).is_some())
+        .collect();
+    let cols = if big { 4 } else { metric_cols(width) };
+    let (label_size, value_size, bar_h) = if big {
+        (12.5, 16.0, 8.0)
+    } else {
+        (10.5, 12.5, 6.0)
+    };
+    let cell_w = (width / cols as f32 - 8.0).clamp(54.0, 112.0);
+    let pulse = (ui.input(|i| i.time) * 4.0).sin() > 0.0;
+    let gr = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 3.0);
+            for row in shown.chunks(cols) {
+                ui.horizontal(|ui| {
+                    for &m in row {
+                        let v = c.g().m(m);
+                        let col = metric_color(m, v);
+                        let good = if m.inverted() { 100.0 - v } else { v };
+                        let fatal = lethal(m);
+                        let danger = fatal.is_some() && good < 20.0;
+                        let label_col = if danger && pulse {
+                            RED
+                        } else if fatal.is_some() {
+                            LIGHT
+                        } else {
+                            MUTED
+                        };
+                        ui.vertical(|ui| {
+                            ui.set_width(cell_w);
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                ui.label(
+                                    RichText::new(hud_label(m))
+                                        .font(bold(label_size))
+                                        .color(label_col),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{v:.0}"))
+                                                .font(bold(value_size))
+                                                .color(col),
+                                        );
+                                    },
+                                );
+                            });
+                            let tip = match fatal {
+                                Some(f) => {
+                                    format!("{} : {v:.1}\n{}\n{f}", m.label(), metric_help(m))
+                                }
+                                None => format!("{} : {v:.1}\n{}", m.label(), metric_help(m)),
+                            };
+                            gauge(ui, v / 100.0, col, cell_w, bar_h).on_hover_text(tip);
+                        });
+                    }
+                });
+            }
+        })
+        .response
+        .rect;
+    mark(&mut c.ui.marks, "gauges", gr);
+}
+
+fn hud_buttons(ui: &mut egui::Ui, c: &mut Ctx) {
+    if ui
+        .button(RichText::new("⚙").size(15.0))
+        .on_hover_text("Réglages (Échap)")
+        .clicked()
+    {
+        c.ui.show_settings = true;
+    }
+    if ui
+        .button(RichText::new("?").size(15.0))
+        .on_hover_text("Aide")
+        .clicked()
+    {
+        c.ui.show_help = true;
+    }
+    if ui
+        .button(RichText::new("Sauver").size(13.5))
+        .on_hover_text("Sauvegarder / charger une partie (S) — 3 emplacements")
+        .clicked()
+    {
+        super::saves::open(c);
+    }
+    ui.add_space(4.0);
+    let g = c.g();
+    let mut slots = String::new();
+    for i in 0..g.agenda_max {
+        slots.push(if i < g.agenda { '●' } else { '○' });
+    }
+    let ar = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(RichText::new("AGENDA").font(bold(10.5)).color(MUTED));
+            ui.label(RichText::new(slots).size(15.0).color(if g.agenda > 0 { YELLOW } else { MUTED }))
+                .on_hover_text("Créneaux d'agenda de ce mois : votre temps. Chaque action dans une salle en consomme un.");
+        })
+        .response
+        .rect;
+    mark(&mut c.ui.marks, "agenda", ar);
+}
+
 pub fn bottom_bar(root: &mut egui::Ui, c: &mut Ctx) {
-    egui::Panel::bottom("projects").exact_size(118.0).frame(egui::Frame::new().fill(NEAR_BLACK).inner_margin(egui::Margin::symmetric(12, 8))).show(root, |ui| {
-        ui.horizontal(|ui| {
+    // Portrait : projets et budget l'un sous l'autre, sur toute la largeur.
+    let portrait = super::portrait(root.ctx());
+    let panel = egui::Panel::bottom("projects").frame(
+        egui::Frame::new()
+            .fill(NEAR_BLACK)
+            .inner_margin(egui::Margin::symmetric(12, 8)),
+    );
+    let panel = if portrait {
+        panel.resizable(false)
+    } else {
+        panel.exact_size(118.0)
+    };
+    panel.show(root, |ui| {
+        let mut body = |ui: &mut egui::Ui| {
             let right_w = 300.0;
-            let avail = ui.available_width() - right_w - 12.0;
-            let pr = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(avail, 102.0));
+            let avail = if portrait { ui.available_width() } else { ui.available_width() - right_w - 12.0 };
+            let ph = if portrait && c.g().projects.is_empty() { 24.0 } else { 102.0 };
+            let pr = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(avail, ph));
             mark(&mut c.ui.marks, "projects_bar", pr);
-            ui.allocate_ui_with_layout(egui::vec2(avail, 102.0), egui::Layout::left_to_right(egui::Align::Min), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(avail, ph), egui::Layout::left_to_right(egui::Align::Min), |ui| {
                 ui.set_min_width(avail);
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
@@ -234,9 +339,9 @@ pub fn bottom_bar(root: &mut egui::Ui, c: &mut Ctx) {
                             cap_chip(ui, c);
                         }
                     });
-                    egui::ScrollArea::horizontal().id_salt("projects_scroll").max_width(avail).show(ui, |ui| ui.horizontal(|ui| {
+                    if !(portrait && c.g().projects.is_empty()) { egui::ScrollArea::horizontal().id_salt("projects_scroll").max_width(avail).show(ui, |ui| ui.horizontal(|ui| {
                         let list = c.g().projects.clone();
-                        if list.is_empty() {
+                        if list.is_empty() && !portrait {
                             card().show(ui, |ui| {
                                 ui.set_width(avail - 20.0);
                                 muted(ui, "Aucun projet. Cliquez sur la SALLE PROJET du siège pour en lancer un (1 créneau d'agenda).");
@@ -272,7 +377,7 @@ pub fn bottom_bar(root: &mut egui::Ui, c: &mut Ctx) {
                                 });
                             }));
                         }
-                    }));
+                    })); }
                 });
             });
             ui.vertical(|ui| {
@@ -289,15 +394,16 @@ pub fn bottom_bar(root: &mut egui::Ui, c: &mut Ctx) {
                                 ui.label(RichText::new(format!("solde {:+.1}", b.balance)).font(bold(13.0)).color(if b.balance >= 0.0 { GREEN } else { RED }));
                             });
                         });
-                        budget_bar(ui, &b, right_w, 12.0);
+                        budget_bar(ui, &b, if portrait { ui.available_width() } else { right_w }, 12.0);
                         let items = budget_items(&b);
-                        ui.horizontal(|ui| {
+                        // Portrait : détail illisible sur téléphone (il reste dans l'infobulle).
+                        if !portrait { ui.horizontal(|ui| {
                             for (k, col, v) in &items[..3] {
                                 budget_chip(ui, k, *col, *v);
                             }
-                        });
+                        }); }
                         ui.horizontal(|ui| {
-                            for (k, col, v) in &items[3..] {
+                            for (k, col, v) in if portrait { &items[..0] } else { &items[3..] } {
                                 budget_chip(ui, k, *col, *v);
                             }
                             let run = dsi_core::score::run_cost(g);
@@ -311,7 +417,12 @@ pub fn bottom_bar(root: &mut egui::Ui, c: &mut Ctx) {
                 ui.interact(r, egui::Id::new("budget_tip"), egui::Sense::hover()).on_hover_text(tip);
                 mark(&mut c.ui.marks, "budget", r);
             });
-        });
+        };
+        if portrait {
+            body(ui);
+        } else {
+            ui.horizontal(body);
+        }
     });
 }
 
@@ -360,6 +471,7 @@ fn cap_chip(ui: &mut egui::Ui, c: &mut Ctx) {
     if r.clicked() {
         if goal.is_some() {
             c.ui.tab = Tab::Metrics;
+            c.ui.sheet_open = true;
         } else {
             super::ambition::open(c);
         }
@@ -389,8 +501,8 @@ pub fn world_overlay(
         ))
         .with_clip_rect(central);
     let g = c.g();
-    let sign = world::world_to_screen(vp, world::sign_world());
-    let size = (vp.zoom * 4.6).clamp(9.0, 26.0);
+    let sign = world::world_to_ui(vp, world::sign_world());
+    let size = (vp.zoom / vp.ui_zoom * 4.6).clamp(9.0, 26.0);
     let company = g.profile.company.to_uppercase();
     painter.text(
         egui::pos2(sign.x, sign.y),
@@ -408,13 +520,13 @@ pub fn world_overlay(
             .count();
         if n > 0 {
             let r = world::room_world_rect(room);
-            let p = world::world_to_screen(vp, bevy::math::Vec2::new(r.center().x, r.min.y));
+            let p = world::world_to_ui(vp, bevy::math::Vec2::new(r.center().x, r.min.y));
             let txt = if n > 1 {
                 format!("{} ({n})", room.label())
             } else {
                 room.label().to_string()
             };
-            let font = egui::FontId::proportional((vp.zoom * 3.6).clamp(10.0, 15.0));
+            let font = egui::FontId::proportional((vp.zoom / vp.ui_zoom * 3.6).clamp(10.0, 15.0));
             let galley = painter.layout_no_wrap(txt, font, YELLOW);
             let rect = egui::Rect::from_center_size(
                 egui::pos2(p.x, p.y - galley.size().y / 2.0 - 2.0),
@@ -426,7 +538,7 @@ pub fn world_overlay(
     }
     if let Some(room) = hover {
         let r = world::room_world_rect(room);
-        let p = world::world_to_screen(vp, bevy::math::Vec2::new(r.center().x, r.max.y));
+        let p = world::world_to_ui(vp, bevy::math::Vec2::new(r.center().x, r.max.y));
         let pending = g
             .inbox
             .iter()
@@ -570,6 +682,7 @@ pub fn shortcuts(ctx: &egui::Context, c: &mut Ctx) {
     for (k, t) in keys.iter().zip(tabs) {
         if *k {
             c.ui.tab = t;
+            c.ui.sheet_open = true;
         }
     }
 }
@@ -620,10 +733,20 @@ fn view_switch(
                 });
         });
     mark(&mut c.ui.marks, "view_switch", vs.response.rect);
+    // Écran étroit : la légende passe sous les boutons au lieu de les recouvrir.
+    let narrow = central.width() < 600.0;
     if c.view.plateau {
         egui::Area::new(egui::Id::new("plateau_legend"))
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(egui::pos2(central.max.x - 10.0, central.min.y + 10.0))
+            .pivot(if narrow {
+                egui::Align2::LEFT_TOP
+            } else {
+                egui::Align2::RIGHT_TOP
+            })
+            .fixed_pos(if narrow {
+                egui::pos2(central.min.x + 10.0, vs.response.rect.max.y + 6.0)
+            } else {
+                egui::pos2(central.max.x - 10.0, central.min.y + 10.0)
+            })
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -653,9 +776,9 @@ fn plateau_overlay(
     person: Option<&(String, bevy::math::Vec2)>,
 ) {
     if c.g().team.is_empty() {
-        egui::Area::new(egui::Id::new("plateau_empty")).fixed_pos(egui::pos2(central.min.x + 10.0, central.min.y + 56.0)).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("plateau_empty")).fixed_pos(egui::pos2(central.min.x + 10.0, central.min.y + if central.width() < 600.0 { 104.0 } else { 56.0 })).order(egui::Order::Foreground).interactable(false).show(ctx, |ui| {
             egui::Frame::new().fill(Color32::from_black_alpha(190)).corner_radius(3).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
-                ui.set_width(340.0);
+                ui.set_width(340.0_f32.min(central.width() - 40.0));
                 ui.label(RichText::new("Les bureaux sont vides : le SI est tenu par l'ESN. Recrutez depuis la salle RH du siège pour remplir le plateau.").size(13.0).color(LIGHT));
             });
         });
@@ -715,9 +838,14 @@ pub fn next_button(ctx: &egui::Context, c: &mut Ctx, central: egui::Rect) {
         ("MOIS SUIVANT ▶".to_string(), sub, YELLOW, true)
     };
     let mut clicked = false;
+    // Portrait : bouton plus bas et sans sous-titre, pour laisser la place au siège.
+    let compact = super::portrait(ctx);
     let area = egui::Area::new(egui::Id::new("next_button"))
         .pivot(egui::Align2::RIGHT_BOTTOM)
-        .fixed_pos(egui::pos2(central.max.x - 12.0, central.max.y - 12.0))
+        .fixed_pos(egui::pos2(
+            central.max.x - 12.0,
+            central.max.y - if compact { 4.0 } else { 12.0 },
+        ))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             let stroke = if glow {
@@ -736,12 +864,17 @@ pub fn next_button(ctx: &egui::Context, c: &mut Ctx, central: egui::Rect) {
                     ui.vertical(|ui| {
                         let b = ui.add(
                             egui::Button::new(
-                                RichText::new(&label).font(pixel(20.0)).color(NEAR_BLACK),
+                                RichText::new(&label)
+                                    .font(pixel(if compact { 16.0 } else { 20.0 }))
+                                    .color(NEAR_BLACK),
                             )
                             .fill(fill)
                             .stroke(stroke)
                             .corner_radius(5)
-                            .min_size(egui::vec2(300.0, 52.0)),
+                            .min_size(egui::vec2(
+                                if compact { 0.0 } else { 300.0 },
+                                if compact { 40.0 } else { 52.0 },
+                            )),
                         );
                         if b.on_hover_cursor(egui::CursorIcon::PointingHand)
                             .on_hover_text("Barre d'espace")
@@ -749,10 +882,12 @@ pub fn next_button(ctx: &egui::Context, c: &mut Ctx, central: egui::Rect) {
                         {
                             clicked = true;
                         }
-                        ui.add(
-                            egui::Label::new(RichText::new(&sub).size(12.5).color(LIGHT))
-                                .truncate(),
-                        );
+                        if !compact {
+                            ui.add(
+                                egui::Label::new(RichText::new(&sub).size(12.5).color(LIGHT))
+                                    .truncate(),
+                            );
+                        }
                     });
                 })
                 .response

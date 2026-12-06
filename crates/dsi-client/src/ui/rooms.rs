@@ -34,9 +34,24 @@ pub fn show(ctx: &egui::Context, c: &mut Ctx) {
     let mut cmd: Option<Command> = None;
     modal(ctx, "room", 680.0, YELLOW, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(room.label()).font(pixel(24.0)).color(YELLOW));
+            ui.label(
+                RichText::new(room.label())
+                    .font(pixel(if ui.available_width() < 500.0 {
+                        18.0
+                    } else {
+                        24.0
+                    }))
+                    .color(YELLOW),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("×").on_hover_text("Fermer (Échap)").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("×").size(20.0))
+                            .min_size(egui::vec2(36.0, 32.0)),
+                    )
+                    .on_hover_text("Fermer (Échap)")
+                    .clicked()
+                {
                     close = true;
                 }
                 let g = c.g();
@@ -76,28 +91,35 @@ pub fn show(ctx: &egui::Context, c: &mut Ctx) {
             let ok = req_ok && cooldown_left.is_none() && g.agenda >= a.agenda;
             card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&a.label).font(bold(14.5)).color(if ok {
-                        TEXT
-                    } else {
-                        MUTED
-                    }));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                ok,
-                                egui::Button::new(format!(
-                                    "Faire ({} créneau{})",
-                                    a.agenda,
-                                    if a.agenda > 1 { "x" } else { "" }
-                                )),
-                            )
-                            .clicked()
-                        {
-                            cmd = Some(Command::DoAction(a.id.clone()));
-                        }
+                let mut button = |ui: &mut egui::Ui| {
+                    if ui
+                        .add_enabled(
+                            ok,
+                            egui::Button::new(format!(
+                                "Faire ({} créneau{})",
+                                a.agenda,
+                                if a.agenda > 1 { "x" } else { "" }
+                            )),
+                        )
+                        .clicked()
+                    {
+                        cmd = Some(Command::DoAction(a.id.clone()));
+                    }
+                };
+                let title =
+                    RichText::new(&a.label)
+                        .font(bold(14.5))
+                        .color(if ok { TEXT } else { MUTED });
+                // Écran étroit : le bouton passe sous le titre au lieu de le recouvrir.
+                if ui.available_width() < 480.0 {
+                    wrap(ui, title);
+                    button(ui);
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(title);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), button);
                     });
-                });
+                }
                 muted(ui, &a.desc);
                 let ch = a.as_choice();
                 if let Some(l) = cooldown_left {
@@ -119,6 +141,11 @@ pub fn show(ctx: &egui::Context, c: &mut Ctx) {
                     preview(ui, &ch.preview(), ch.gamble.is_some());
                 }
             });
+        }
+        ui.add_space(8.0);
+        // Pas de touche Échap sur téléphone : un vrai bouton pour revenir au siège.
+        if ghost_button(ui, "Fermer", ui.available_width()).clicked() {
+            close = true;
         }
     });
     if close {
@@ -195,21 +222,28 @@ fn project_catalog(ui: &mut egui::Ui, c: &mut Ctx, cmd: &mut Option<Command>) {
         let ok = check.is_ok() && g.agenda > 0;
         card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&base.name).font(bold(14.5)).color(if ok {
-                    TEXT
-                } else {
-                    MUTED
-                }));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(ok, egui::Button::new("Lancer")).clicked() {
-                        *cmd = Some(match &opt {
-                            Some(o) => Command::StartProjectWith(base.id.clone(), o.clone()),
-                            None => Command::StartProject(base.id.clone()),
-                        });
-                    }
+            let title =
+                RichText::new(&base.name)
+                    .font(bold(14.5))
+                    .color(if ok { TEXT } else { MUTED });
+            let mut launch = |ui: &mut egui::Ui| {
+                if ui.add_enabled(ok, egui::Button::new("Lancer")).clicked() {
+                    *cmd = Some(match &opt {
+                        Some(o) => Command::StartProjectWith(base.id.clone(), o.clone()),
+                        None => Command::StartProject(base.id.clone()),
+                    });
+                }
+            };
+            // Écran étroit : le bouton passe sous le nom au lieu de le recouvrir.
+            if ui.available_width() < 480.0 {
+                wrap(ui, title);
+                launch(ui);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.label(title);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), launch);
                 });
-            });
+            }
             muted(ui, &base.desc);
             if !base.options.is_empty() {
                 ui.label(
@@ -326,7 +360,7 @@ fn recruit(ui: &mut egui::Ui, c: &mut Ctx, cmd: &mut Option<Command>) {
     for r in &c.content.careers.roles {
         let g = c.g();
         let ok = r.requires.met(g) && g.agenda > 0;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     ok,
@@ -366,12 +400,20 @@ fn negotiations(ui: &mut egui::Ui, c: &mut Ctx, cmd: &mut Option<Command>) {
         };
         let left = st.months_left(now);
         let ok = st.pre_deal.is_none() && (1..=9).contains(&left) && c.g().agenda > 0;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     ok,
                     egui::Button::new(RichText::new(&def.label).size(13.5))
-                        .min_size(egui::vec2(260.0, 26.0)),
+                        // Écran étroit : bouton pleine largeur, l'échéance passe dessous en entier.
+                        .min_size(egui::vec2(
+                            if ui.available_width() < 400.0 {
+                                ui.available_width()
+                            } else {
+                                260.0
+                            },
+                            26.0,
+                        )),
                 )
                 .clicked()
             {

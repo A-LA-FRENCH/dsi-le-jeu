@@ -29,14 +29,22 @@ pub fn checks(ui: &mut egui::Ui, g: &EndingGoal) {
 /// Titre + progression d'une fin.
 pub fn header(ui: &mut egui::Ui, g: &EndingGoal, chosen: bool) {
     let (k, n) = g.progress();
+    let title = RichText::new(g.title).font(bold(15.0)).color(if g.met() {
+        GREEN
+    } else if chosen {
+        YELLOW
+    } else {
+        TEXT
+    });
+    // Écran étroit : le titre sur sa ligne, la progression dessous (sinon ils se chevauchent).
+    let narrow = ui.available_width() < 480.0;
+    if narrow {
+        wrap(ui, title.clone());
+    }
     ui.horizontal(|ui| {
-        ui.label(RichText::new(g.title).font(bold(15.0)).color(if g.met() {
-            GREEN
-        } else if chosen {
-            YELLOW
-        } else {
-            TEXT
-        }));
+        if !narrow {
+            ui.label(title);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 RichText::new(format!("{k}/{n}"))
@@ -119,14 +127,14 @@ pub fn picker(ctx: &egui::Context, c: &mut Ctx) {
             }
             ui.add_space(3.0);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let none = c.ui.ambition_choice.is_none();
             if ui.selectable_label(none, "Pas de cap : je verrai bien (la fin la plus remarquable atteinte sera retenue)").clicked() {
                 c.ui.ambition_choice = None;
             }
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let changing = !starting && current.is_some() && c.ui.ambition_choice != current;
             let label = if starting {
                 format!("Commencer la saison 2 ({years} ans) ▶")
@@ -180,7 +188,7 @@ pub fn section_goals(ui: &mut egui::Ui, c: &mut Ctx) {
             .map_or("Aucun cap choisi".to_string(), |x| {
                 format!("Cap : {}", x.title)
             });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(t).font(bold(14.0)).color(YELLOW));
             if ui
                 .small_button(if ambition.is_some() {

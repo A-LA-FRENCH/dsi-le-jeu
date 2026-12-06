@@ -10,7 +10,8 @@ pub fn title(ctx: &egui::Context, c: &mut Ctx) {
     dim(ctx, 120);
     egui::Area::new("title".into()).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).order(egui::Order::Foreground).show(ctx, |ui| {
         modal_frame(YELLOW).show(ui, |ui| {
-            ui.set_width(560.0);
+            let narrow = ctx.content_rect().width() < 600.0;
+            ui.set_width(560.0_f32.min(ctx.content_rect().width() - 40.0));
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("LE JEU · DIRECTION DES SYSTÈMES D'INFORMATION").font(pixel(12.0)).color(MUTED));
                 ui.label(RichText::new("DSI — LE JEU").font(pixel(58.0)).color(YELLOW));
@@ -26,7 +27,7 @@ pub fn title(ctx: &egui::Context, c: &mut Ctx) {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(title.to_uppercase()).font(pixel(16.0)).color(ORANGE));
                         ui.label(RichText::new(text).size(14.0).color(TEXT));
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if big_button(ui, "Relever le défi ▶", true, 220.0).on_hover_text("Même scénario : mêmes aléas que la partie partagée").clicked() {
                                 c.ui.seed_text = card.seed.to_string();
                                 c.ui.screen = Screen::Create;
@@ -53,18 +54,27 @@ pub fn title(ctx: &egui::Context, c: &mut Ctx) {
                     c.click();
                 }
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(42.0);
-                    if ghost_button(ui, "Charger une partie", 180.0).on_hover_text("3 emplacements de sauvegarde").clicked() {
+                // Écran étroit (téléphone en portrait) : les boutons s'empilent.
+                let (wide, small) = if narrow { (300.0, 300.0) } else { (180.0, 140.0) };
+                let mut buttons = |ui: &mut egui::Ui| {
+                    if !narrow {
+                        ui.add_space(42.0);
+                    }
+                    if ghost_button(ui, "Charger une partie", wide).on_hover_text("3 emplacements de sauvegarde").clicked() {
                         super::saves::open(c);
                     }
-                    if ghost_button(ui, "Réglages", 140.0).clicked() {
+                    if ghost_button(ui, "Réglages", small).clicked() {
                         c.ui.show_settings = true;
                     }
-                    if ghost_button(ui, "Crédits", 140.0).clicked() {
+                    if ghost_button(ui, "Crédits", small).clicked() {
                         c.ui.show_credits = true;
                     }
-                });
+                };
+                if narrow {
+                    buttons(ui);
+                } else {
+                    ui.horizontal(buttons);
+                }
                 ui.add_space(12.0);
                 ui.label(RichText::new(&c.content.dialogues.disclaimer).size(11.5).color(MUTED));
                 if c.session.params.debug {
@@ -110,11 +120,11 @@ pub fn create(ctx: &egui::Context, c: &mut Ctx) {
                     ui.add(
                         egui::TextEdit::singleline(&mut c.ui.name)
                             .id_salt("dsi_name")
-                            .desired_width(260.0)
+                            .desired_width(ui.available_width().min(260.0))
                             .char_limit(32),
                     );
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.radio_value(&mut c.ui.female, true, "Directrice des SI");
                     ui.radio_value(&mut c.ui.female, false, "Directeur des SI");
                 });
@@ -123,40 +133,47 @@ pub fn create(ctx: &egui::Context, c: &mut Ctx) {
                     ui.add(
                         egui::TextEdit::singleline(&mut c.ui.company)
                             .id_salt("dsi_company")
-                            .desired_width(230.0)
+                            .desired_width(ui.available_width().min(230.0))
                             .char_limit(28),
                     );
                 });
             });
         });
         section(ui, "APPARENCE");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for k in range.clone() {
-                let sel = c.ui.avatar == k;
-                let resp = egui::Frame::new()
-                    .stroke(egui::Stroke::new(
-                        if sel { 2.5 } else { 1.0 },
-                        if sel { YELLOW } else { LINE },
-                    ))
-                    .corner_radius(3)
-                    .inner_margin(egui::Margin::same(2))
-                    .show(ui, |ui| portrait(ui, c.tex, super::AVATAR_SLOT + k, 52.0))
-                    .response
-                    .interact(egui::Sense::click());
-                if resp
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
-                    c.ui.avatar = k;
+        // horizontal_wrapped ne sait pas renvoyer un Frame à la ligne : on découpe
+        // nous-mêmes les avatars en rangées qui tiennent dans la largeur.
+        let per_row = ((ui.available_width() + 6.0) / 64.0).max(1.0) as usize;
+        let avatars: Vec<u32> = range.clone().collect();
+        for row in avatars.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for &k in row {
+                    let sel = c.ui.avatar == k;
+                    let resp = egui::Frame::new()
+                        .stroke(egui::Stroke::new(
+                            if sel { 2.5 } else { 1.0 },
+                            if sel { YELLOW } else { LINE },
+                        ))
+                        .corner_radius(3)
+                        .inner_margin(egui::Margin::same(2))
+                        .show(ui, |ui| portrait(ui, c.tex, super::AVATAR_SLOT + k, 52.0))
+                        .response
+                        .interact(egui::Sense::click());
+                    if resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        c.ui.avatar = k;
+                    }
                 }
-            }
-        });
+            });
+        }
         section(ui, "PARCOURS");
         let bgs = c.content.dialogues.backgrounds.clone();
-        ui.columns(2, |cols| {
+        let n = col_count(ui, 2);
+        ui.columns(n, |cols| {
             for (i, b) in bgs.iter().enumerate() {
-                let ui = &mut cols[i % 2];
+                let ui = &mut cols[i % n];
                 let sel = c.ui.background == b.id;
                 let resp = egui::Frame::new()
                     .fill(if sel {
@@ -188,7 +205,7 @@ pub fn create(ctx: &egui::Context, c: &mut Ctx) {
                 ui.add_space(4.0);
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Graine (facultatif) :");
             ui.add(
                 egui::TextEdit::singleline(&mut c.ui.seed_text)
@@ -199,7 +216,7 @@ pub fn create(ctx: &egui::Context, c: &mut Ctx) {
             muted(ui, "Même graine = mêmes aléas. Aussi via ?seed=1234");
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if big_button(
                 ui,
                 "Choisir son mentor ▶",
@@ -248,9 +265,10 @@ pub fn mentor_choice(ctx: &egui::Context, c: &mut Ctx) {
         );
         ui.add_space(6.0);
         let mentors = c.content.mentors.clone();
-        ui.columns(3, |cols| {
+        let n = col_count(ui, 3);
+        ui.columns(n, |cols| {
             for (i, m) in mentors.iter().enumerate() {
-                let ui = &mut cols[i];
+                let ui = &mut cols[i % n];
                 let sel = c.ui.mentor == m.id;
                 let accent = hex(&m.color);
                 let resp = egui::Frame::new()
@@ -318,7 +336,7 @@ pub fn mentor_choice(ctx: &egui::Context, c: &mut Ctx) {
             "Tutoriel : ton mentor te guide pendant les premiers mois (recommandé)",
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if big_button(ui, "Prendre ses fonctions", true, 300.0).clicked() {
                 start = true;
             }
@@ -404,7 +422,7 @@ pub fn settings(ctx: &egui::Context, c: &mut Ctx) {
         );
         ui.add_space(8.0);
         if c.session.game.is_some() {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ghost_button(ui, "Retour à l'écran titre", 200.0)
                     .on_hover_text("La partie est sauvegardée automatiquement.")
                     .clicked()
@@ -437,7 +455,7 @@ pub fn settings(ctx: &egui::Context, c: &mut Ctx) {
                 ui.label(
                     RichText::new("Effacer définitivement la partie sauvegardée ?").color(RED),
                 );
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(RichText::new("Oui, tout effacer").color(RED))
                         .clicked()

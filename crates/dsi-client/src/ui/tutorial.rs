@@ -381,8 +381,8 @@ fn target_rect(c: &Ctx, t: Target, vp: &WorldViewport) -> Option<egui::Rect> {
         Target::Mark(k) => c.ui.marks.get(k).copied(),
         Target::Room(r) if !c.view.plateau => {
             let w = world::room_world_rect(r);
-            let a = world::world_to_screen(vp, w.min);
-            let b = world::world_to_screen(vp, w.max);
+            let a = world::world_to_ui(vp, w.min);
+            let b = world::world_to_ui(vp, w.max);
             Some(egui::Rect::from_two_pos(
                 egui::pos2(a.x, a.y),
                 egui::pos2(b.x, b.y),

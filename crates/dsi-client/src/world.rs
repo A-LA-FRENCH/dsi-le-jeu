@@ -71,6 +71,11 @@ pub struct WorldViewport {
     pub zoom: f32,
     /// Centre de la caméra dans le monde.
     pub cam: Vec2,
+    /// Zoom de l'interface egui : pixels logiques par point egui.
+    pub ui_zoom: f32,
+    /// Portrait : décalage horizontal de la caméra (unités monde), glissé au doigt.
+    pub pan: f32,
+    pub pan_max: f32,
 }
 
 impl Default for WorldViewport {
@@ -81,6 +86,9 @@ impl Default for WorldViewport {
             pointer_over_ui: false,
             zoom: 3.0,
             cam: Vec2::new(0.0, 4.0),
+            ui_zoom: 1.0,
+            pan: 0.0,
+            pan_max: 0.0,
         }
     }
 }
@@ -285,10 +293,23 @@ fn apply_camera(
     let fit = (avail.x / size.x).min(avail.y / size.y);
     let zoom = if fit >= 3.0 {
         fit.floor().min(6.0)
+    } else if fit >= 1.0 {
+        (fit * 4.0).floor() / 4.0
     } else {
-        ((fit * 4.0).floor() / 4.0).max(1.0)
+        // Téléphone en portrait : on réduit sous 1 pour garder tout le siège visible.
+        fit.max(0.5)
+    };
+    // Portrait : le monde remplit la hauteur (jusqu'à 2 × la largeur de l'écran),
+    // le reste se fait glisser au doigt.
+    let zoom = if window.height() > window.width() {
+        (avail.y / size.y).min(2.0 * avail.x / size.x).max(zoom)
+    } else {
+        zoom
     };
     vp.zoom = zoom;
+    vp.pan_max = ((size.x * zoom - avail.x) / 2.0 / zoom).max(0.0);
+    vp.pan = vp.pan.clamp(-vp.pan_max, vp.pan_max);
+    let center = center + Vec2::new(vp.pan, 0.0);
     vp.cam = center;
     if let Projection::Orthographic(o) = proj.as_mut() {
         o.scale = 1.0 / zoom;
@@ -317,10 +338,17 @@ pub fn world_to_screen(vp: &WorldViewport, world: Vec2) -> Vec2 {
     Vec2::new(center.x + d.x, center.y - d.y)
 }
 
+/// Monde → position dans l'interface egui (points egui).
+pub fn world_to_ui(vp: &WorldViewport, world: Vec2) -> Vec2 {
+    world_to_screen(vp, world) / vp.ui_zoom
+}
+
 fn pick(
-    vp: Res<WorldViewport>,
+    mut vp: ResMut<WorldViewport>,
+    mut drag: Local<Option<(Vec2, Vec2)>>,
     window: Single<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     mut pickr: ResMut<RoomPick>,
     session: Res<Session>,
     view: Res<WorldView>,
@@ -332,7 +360,44 @@ fn pick(
             .game
             .as_ref()
             .is_some_and(|g| g.active.is_none() && !g.finished());
-    if let Some(c) = window.cursor_position()
+    let (vmin, vmax) = (vp.min, vp.max);
+    let inside = |c: Vec2| c.x >= vmin.x && c.y >= vmin.y && c.x <= vmax.x && c.y <= vmax.y;
+    // Portrait : glisser (doigt ou souris) déplace la vue ; un glissé n'est pas un clic.
+    let pannable = vp.pan_max > 0.0;
+    if pannable && !vp.pointer_over_ui {
+        for t in touches.iter() {
+            if inside(t.start_position()) {
+                vp.pan -= t.delta().x / vp.zoom;
+            }
+        }
+    }
+    let cursor = window.cursor_position();
+    let mut mouse_click = mouse.just_pressed(MouseButton::Left);
+    if pannable {
+        mouse_click = false;
+        if let Some(c) = cursor {
+            if mouse.just_pressed(MouseButton::Left) && inside(c) && !vp.pointer_over_ui {
+                *drag = Some((c, c));
+            }
+            if let Some((start, last)) = drag.as_mut() {
+                vp.pan -= (c.x - last.x) / vp.zoom;
+                *last = c;
+                if mouse.just_released(MouseButton::Left) {
+                    mouse_click = start.distance(c) < 8.0;
+                }
+            }
+        }
+        if !mouse.pressed(MouseButton::Left) && !mouse.just_released(MouseButton::Left) {
+            *drag = None;
+        }
+    }
+    vp.pan = vp.pan.clamp(-vp.pan_max, vp.pan_max);
+    // Sur écran tactile il n'y a pas de curseur : un doigt levé (sans glisser) vaut un clic.
+    let tap = touches
+        .iter_just_released()
+        .find(|t| t.distance().length() < 10.0)
+        .map(|t| t.position());
+    if let Some(c) = tap.or(cursor)
         && playing
         && !vp.pointer_over_ui
         && c.x >= vp.min.x
@@ -347,7 +412,7 @@ fn pick(
             .iter()
             .copied()
             .find(|r| room_world_rect(*r).contains(world));
-        if mouse.just_pressed(MouseButton::Left) && pickr.hover.is_some() {
+        if (tap.is_some() || mouse_click) && pickr.hover.is_some() {
             pickr.clicked = pickr.hover;
         }
     }
